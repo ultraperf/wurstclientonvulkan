@@ -1,0 +1,49 @@
+name: wurst-vulkan
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Wurst-Imperium/Wurst7
+          ref: "1.20.4"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Parche VulkanMod
+        run: |
+          cat > parche.py <<'PY'
+          import re, pathlib
+          R = "com.mojang.blaze3d.systems.RenderSystem."
+          caps = {"BLEND": "Blend", "CULL_FACE": "Cull", "DEPTH_TEST": "DepthTest"}
+
+          def cap(m):
+              accion, nombre = m[1].lower(), m[2]
+              if nombre in caps:
+                  return R + accion + caps[nombre] + "();"
+              if nombre == "SCISSOR_TEST" and accion == "disable":
+                  return R + "disableScissor();"
+              return ";"
+
+          for f in pathlib.Path("src/main/java").rglob("*.java"):
+              s = f.read_bytes().decode()
+              n = re.sub(r"(?<!// )GL11\.gl(Enable|Disable)\(GL11\.GL_(\w+)\);", cap, s)
+              for viejo, nuevo in [("glBlendFunc", "blendFunc"), ("glDepthMask", "depthMask"),
+                                   ("glLineWidth", "lineWidth"), ("glScissor", "enableScissor")]:
+                  n = re.sub(r"(?<!// )GL11\." + viejo + r"\(", R + nuevo + "(", n)
+              n = n.replace("GL11.glGetBoolean(GL11.GL_BLEND)", "true")
+              if n != s:
+                  f.write_bytes(n.encode())
+
+          j = pathlib.Path("src/main/resources/fabric.mod.json")
+          j.write_bytes(re.sub(rb'[ \t]*"vulkanmod": "\*",?\r?\n', b"", j.read_bytes()))
+          PY
+          python3 parche.py
+      - run: chmod +x gradlew && ./gradlew remapJar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wurst-vulkan
+          path: build/libs/*.jar
